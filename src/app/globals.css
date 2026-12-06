@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens.
+ *
+ * One idea runs through the whole interface: light yellow means "yours to fill in".
+ * It is the same fill the exported workbook uses for the columns you edit, and the
+ * tables here use the workbook's navy header row, so the app and the file read as one thing.
+ */
+@theme {
+  --color-paper: #fbfcfd;
+  --color-ink: #14213d;
+  --color-ink-soft: #46546e;
+  --color-rule: #d5dce6;
+  --color-wash: #f1f4f8;
+  --color-head: #1f3a5f;
+  --color-yours: #fff2cc;
+  --color-yours-edge: #dcc270;
+  --color-ok: #1e7a4c;
+  --color-ok-wash: #e4f3ea;
+  --color-warn: #96540a;
+  --color-warn-wash: #fdf0d9;
+  --color-stop: #b42318;
+  --color-stop-wash: #fde8e5;
+  --color-link: #0b57b0;
+  --font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Element defaults sit in the base layer so utility classes can override them. */
+@layer base {
+  html {
+    font-size: 15px;
+  }
+
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-weight: 750;
+    letter-spacing: -0.012em;
+  }
+
+  a {
+    color: var(--color-link);
+    text-underline-offset: 2px;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Every field the user fills in. */
+  .field {
+    width: 100%;
+    background: var(--color-yours);
+    border: 1px solid var(--color-yours-edge);
+    border-radius: 3px;
+    padding: 0.42rem 0.6rem;
+    color: var(--color-ink);
+    line-height: 1.35;
+  }
+  .field::placeholder {
+    color: #7a7350;
+  }
+  .field:disabled {
+    background: var(--color-wash);
+    border-color: var(--color-rule);
+    color: var(--color-ink-soft);
+  }
+
+  /* Tables look like the exported sheet: navy header, thin rules, compact rows. */
+  .sheet {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.93rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .sheet th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--color-head);
+    color: #fff;
+    font-weight: 650;
+    text-align: left;
+    padding: 0.5rem 0.65rem;
+    white-space: nowrap;
+  }
+  .sheet th button {
+    font: inherit;
+    color: inherit;
+  }
+  .sheet td {
+    padding: 0.45rem 0.65rem;
+    border-bottom: 1px solid var(--color-rule);
+    vertical-align: top;
+  }
+  .sheet tbody tr:hover td {
+    background: var(--color-wash);
+  }
+  .sheet td.yours {
+    background: var(--color-yours);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
