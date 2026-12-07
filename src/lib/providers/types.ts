@@ -5,6 +5,7 @@
  * Adapters do not decide whether money may be spent. The pipeline checks the run's cap
  * with `maxCost` before each call and records what the call reports as `creditsUsed`.
  */
+import type { McpCaller } from "../mcp/client";
 import type { CompanyType, SourceId } from "../plan/schema";
 
 export type ProviderId = SourceId | "anthropic";
@@ -12,8 +13,13 @@ export type ProviderId = SourceId | "anthropic";
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 export type ProviderCtx = {
+  /** The pasted key. Empty when the account was connected by signing in. */
   apiKey: string;
   fetch: FetchLike;
+  /** How the account was connected. */
+  auth?: "key" | "oauth";
+  /** The provider's official MCP server, when calls go through it (always after a sign-in). */
+  mcp?: McpCaller;
   /** Public URL a provider can call back, or null when the app has no public address. */
   callbackUrl?: (token: string) => string | null;
 };
@@ -138,6 +144,14 @@ export type ProviderMeta = {
   connectName?: string;
   docsUrl: string;
   role: string;
+  /** One short line for the connect list: what this site gives you. */
+  finds?: string;
+  /** What the free plan includes, in a few words. */
+  freePlan?: string;
+  /** The provider's official MCP server. With signIn, the user can connect by signing in on the provider's site. */
+  mcp?: { url: string; signIn: boolean; /** Header that carries a pasted key, when the MCP server accepts keys. */ keyHeader?: string };
+  /** False when the only way to connect is signing in (no key to paste). */
+  keyStep?: boolean;
   optional: boolean;
   experimental?: boolean;
   capabilities: Capability[];

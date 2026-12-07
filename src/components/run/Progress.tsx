@@ -4,11 +4,12 @@ import { useState } from "react";
 import { credits, formatWhen, postJson } from "@/lib/client";
 import type { RunSummary } from "@/lib/runs";
 import { Button, cx, Dialog, ErrorNote } from "../ui";
+import { SOURCE_LABELS } from "@/lib/providers/names";
 
 export type LogRow = { id: number; level: string; stage: string | null; message: string; at: string };
 export type StageInfo = { id: string; label: string };
 
-const SOURCE_NAMES: Record<string, string> = { apollo: "Apollo.io", hunter: "Hunter.io", signalhire: "SignalHire", pdl: "People Data Labs", outscraper: "Outscraper", zoominfo: "ZoomInfo" };
+const SOURCE_NAMES = SOURCE_LABELS;
 
 /** The five numbers the spec asks to see move: companies -> recruiters -> skipped -> emails -> verified. */
 export function Counters({ run }: { run: RunSummary }) {

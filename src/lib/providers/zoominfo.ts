@@ -83,6 +83,8 @@ export const zoominfo: ProviderAdapter = {
     keyHelp: "ZoomInfo's API has no key: it signs in with an API user's name and password, so that is what goes here, written as username:password. Needs a ZoomInfo plan with API access.",
     docsUrl: "https://api-docs.zoominfo.com/",
     role: "Optional people search and email lookup. Built from ZoomInfo's docs and not yet tested against a live account.",
+    finds: "People, work emails and phone numbers",
+    freePlan: "Paid plans only",
     optional: true,
     experimental: true,
     capabilities: ["people", "email"],

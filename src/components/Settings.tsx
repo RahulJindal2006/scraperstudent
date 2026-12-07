@@ -6,6 +6,7 @@ import type { SourceId } from "@/lib/plan/schema";
 import type { ProviderState, UserSettings } from "@/lib/providers/keys";
 import { useMe } from "./AppShell";
 import { ProviderRow } from "./ProviderRow";
+import { useConnectRefresh } from "./useConnectRefresh";
 import { Button, Check, ErrorNote, Loading, Mark, Notice, Section } from "./ui";
 
 export function Settings() {
@@ -23,6 +24,7 @@ export function Settings() {
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load settings."));
   }, []);
   useEffect(load, [load]);
+  useConnectRefresh(load);
 
   async function save(patch: Partial<UserSettings>) {
     if (!settings) return;
@@ -57,7 +59,7 @@ export function Settings() {
       <div>
         <h1 className="text-[1.9rem]">Settings</h1>
         <p className="mt-2 max-w-[46rem] text-ink-soft">
-          ScraperStudent uses your own accounts with each data source and never resells data: every lookup is paid for with your credits, through that source&apos;s official API. To connect one, sign in on its site with your email and paste the key it gives you. Keys are stored encrypted and are only ever used on the server.
+          ScraperStudent uses your own accounts with each data source and never resells data: every lookup is paid for with your credits, through that source&apos;s official connection for apps. Apollo, Hunter, Clay and Prospeo connect by signing in on their own site; the others give you a key to paste. Sign-ins and keys are stored encrypted and are only ever used on the server.
         </p>
       </div>
       <ErrorNote error={error} />
@@ -69,7 +71,7 @@ export function Settings() {
           ))}
         </ul>
         <p className="mt-3 max-w-[46rem] leading-snug text-ink-soft">
-          Clay is not included in this version: it has no simple official API for this job. Outreach.io is not a data source; exporting to it is planned for later.
+          Outreach.io is not a data source; exporting to it is planned for later.
         </p>
       </Section>
 

@@ -83,7 +83,7 @@ export function AppShell({ children, wide, section }: { children: ReactNode; wid
       {me?.demoMode ? (
         <div className="border-b border-warn bg-warn-wash">
           <p className="mx-auto max-w-[84rem] px-5 py-2">
-            <strong>Demo mode.</strong> Apollo and Hunter are simulated here, and every company and person is invented. Connect the pretend accounts with the keys <code>demo-apollo</code> and <code>demo-hunter</code>.
+            <strong>Demo mode.</strong> Apollo, Hunter, Clay and Prospeo are simulated here, and every company and person is invented. Signing in to them opens a pretend sign-in page. To use your real accounts, remove <code>DEMO_MODE</code> from the deployment&rsquo;s settings and redeploy.
           </p>
         </div>
       ) : null}

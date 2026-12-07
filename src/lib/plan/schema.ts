@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** Data sources, in the order they appear in Settings by default. */
-export const SOURCE_IDS = ["apollo", "hunter", "signalhire", "pdl", "outscraper", "zoominfo"] as const;
+export const SOURCE_IDS = ["apollo", "hunter", "clay", "prospeo", "signalhire", "pdl", "outscraper", "zoominfo"] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 export const COMPANY_TYPES = ["startup", "big_tech", "bank", "consulting", "enterprise"] as const;

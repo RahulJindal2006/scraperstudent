@@ -1,21 +1,31 @@
 import { env } from "../env";
 import { SOURCE_IDS, type SourceId } from "../plan/schema";
 import { apollo } from "./apollo";
+import { clay } from "./clay";
 import { hunter } from "./hunter";
 import { outscraper } from "./outscraper";
 import { pdl } from "./pdl";
+import { prospeo } from "./prospeo";
 import { signalhire } from "./signalhire";
 import type { FetchLike, ProviderAdapter } from "./types";
 import { zoominfo } from "./zoominfo";
 
 /**
- * Every data source the app can use. Clay is deliberately absent from v1: it has no
- * simple official REST API for this job (the spec allows skipping it). Outreach.io is an
- * export target for a later phase, not a data source.
+ * Every data source the app can use. Apollo, Hunter, Clay and Prospeo can be connected by
+ * signing in on their own sites (their official MCP servers); the rest take a pasted key.
+ * Outreach.io is an export target for a later phase, not a data source.
  */
-export const ADAPTERS: Record<SourceId, ProviderAdapter> = { apollo, hunter, signalhire, pdl, outscraper, zoominfo };
+export const ADAPTERS: Record<SourceId, ProviderAdapter> = { apollo, hunter, clay, prospeo, signalhire, pdl, outscraper, zoominfo };
 
-export const DEFAULT_SOURCE_ORDER: SourceId[] = ["apollo", "hunter", "signalhire", "pdl", "zoominfo", "outscraper"];
+/**
+ * The order sources are tried in. Clay comes first because its people search is free;
+ * Hunter and Prospeo then find the emails; Apollo follows because its free plan blocks
+ * search through apps.
+ */
+export const DEFAULT_SOURCE_ORDER: SourceId[] = ["clay", "apollo", "hunter", "prospeo", "signalhire", "pdl", "zoominfo", "outscraper"];
+
+/** Sources that can be connected by signing in on the provider's own site. */
+export const SIGN_IN_SOURCES: SourceId[] = DEFAULT_SOURCE_ORDER.filter((id) => ADAPTERS[id].meta.mcp?.signIn);
 
 export function isSourceId(x: string): x is SourceId {
   return (SOURCE_IDS as readonly string[]).includes(x);

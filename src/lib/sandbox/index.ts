@@ -10,6 +10,7 @@
  *             demo-hunter, demo-hunter-free (25 credits).
  */
 import { demoData, type DemoCompany, type DemoPerson } from "./data";
+import { MCP_HOSTS, resetMcpSandbox, sandboxMcp } from "./mcp";
 
 type Account = { limit: number; used: number };
 type State = { accounts: Map<string, Account>; calls: Array<{ host: string; path: string; key: string }> };
@@ -38,6 +39,7 @@ function account(key: string): Account {
 export function resetSandbox(): void {
   state.accounts.clear();
   state.calls.length = 0;
+  resetMcpSandbox();
 }
 
 /** Tests: every call made so far, e.g. to prove no email lookup was made for a skipped person. */
@@ -309,9 +311,16 @@ export async function sandboxFetch(input: string, init?: RequestInit): Promise<R
   const wait = latencyMs();
   if (wait) await new Promise((r) => setTimeout(r, wait));
   const url = new URL(input);
-  const key = new Headers(init?.headers).get("x-api-key") ?? "";
+  const h = new Headers(init?.headers);
+  const key = h.get("x-api-key") ?? h.get("x-key") ?? (h.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (MCP_HOSTS.has(url.hostname)) {
+    // The MCP stand-ins forward Apollo and Hunter tools to the REST stand-ins below.
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+    if (body?.method === "tools/call") state.calls.push({ host: url.hostname, path: `tool:${body.params?.name}`, key });
+    return sandboxMcp(url, init, (u, i) => sandboxFetch(u, i));
+  }
   state.calls.push({ host: url.hostname, path: url.pathname + url.search, key });
   if (url.hostname === "api.apollo.io") return apollo(url, init);
   if (url.hostname === "api.hunter.io") return hunter(url, init);
-  return json(503, { error: `Demo mode has no stand-in for ${url.hostname}. Only Apollo and Hunter are simulated.` });
+  return json(503, { error: `Demo mode has no stand-in for ${url.hostname}. Only Apollo, Hunter, Clay and Prospeo are simulated.` });
 }

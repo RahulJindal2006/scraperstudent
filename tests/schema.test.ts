@@ -19,6 +19,6 @@ test("every table has row level security switched on", async () => {
   const rows = (await db.query<{ relname: string; relrowsecurity: boolean }>(
     "select c.relname, c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' order by 1",
   )).rows;
-  expect(rows.length).toBe(14);
+  expect(rows.length).toBe(16);
   expect(rows.filter((r) => !r.relrowsecurity).map((r) => r.relname)).toEqual([]);
 });

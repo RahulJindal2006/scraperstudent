@@ -1,12 +1,35 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { Button, Notice, TextField } from "./ui";
 
+/** Set after the first sign-in or sign-up on this browser, so returning visitors see "Sign in" first. */
+const RETURNING = "scraperstudent.returning";
+
+function markReturning() {
+  try {
+    window.localStorage.setItem(RETURNING, "1");
+  } catch {
+    /* storage unavailable: the form simply opens on "Create account" next time */
+  }
+}
+
+function isReturning(): boolean {
+  try {
+    return window.localStorage.getItem(RETURNING) === "1";
+  } catch {
+    return false;
+  }
+}
+const noSubscribe = () => () => {};
+
 export function LoginForm() {
-  const [mode, setMode] = useState<"in" | "up">("in");
+  // New visitors start on "Create account"; someone who has signed in on this browser before starts on "Sign in".
+  const returning = useSyncExternalStore(noSubscribe, isReturning, () => false);
+  const [chosen, setMode] = useState<"in" | "up" | null>(null);
+  const mode = chosen ?? (returning ? "in" : "up");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,6 +54,7 @@ export function LoginForm() {
       if (mode === "in") {
         const { error: err } = await supabase!.auth.signInWithPassword({ email, password });
         if (err) throw err;
+        markReturning();
         // A full page load, on purpose: the server must see the new session cookie.
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = "/";
@@ -38,6 +62,7 @@ export function LoginForm() {
       }
       const { data, error: err } = await supabase!.auth.signUp({ email, password, options: { emailRedirectTo: `${window.location.origin}/auth/confirm` } });
       if (err) throw err;
+      markReturning();
       if (data.session) {
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = "/";
@@ -54,6 +79,14 @@ export function LoginForm() {
 
   return (
     <form onSubmit={submit} className="space-y-4">
+      <div>
+        <h1 className="text-[1.9rem] leading-tight">{mode === "up" ? "Create your account" : "Sign in"}</h1>
+        <p className="mt-2 text-ink-soft">
+          {mode === "up"
+            ? "Next you connect the sites ScraperStudent searches, like Clay, Hunter and Apollo. Your searches and lists are private to your account."
+            : "Your searches, your Already Contacted list and your connected sites are private to your account."}
+        </p>
+      </div>
       <TextField label="Email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
       <TextField
         label="Password"

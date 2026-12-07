@@ -18,7 +18,7 @@ type Options = {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Display names for messages. Kept here (not read from the adapters) because the adapters import this file. */
-const NAMES: Record<string, string> = { apollo: "Apollo", hunter: "Hunter", signalhire: "SignalHire", pdl: "People Data Labs", outscraper: "Outscraper", zoominfo: "ZoomInfo" };
+const NAMES: Record<string, string> = { apollo: "Apollo", hunter: "Hunter", clay: "Clay", prospeo: "Prospeo", signalhire: "SignalHire", pdl: "People Data Labs", outscraper: "Outscraper", zoominfo: "ZoomInfo" };
 
 export function buildUrl(base: string, query?: Options["query"]): string {
   if (!query) return base;

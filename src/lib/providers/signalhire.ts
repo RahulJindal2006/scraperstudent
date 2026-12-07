@@ -85,6 +85,8 @@ export const signalhire: ProviderAdapter = {
     connectUrl: "https://www.signalhire.com/",
     docsUrl: "https://docs.signalhire.com/overview",
     role: "Email lookup from a LinkedIn URL (1 credit per person found). People search if SignalHire has enabled the Search API for you.",
+    finds: "Emails and phone numbers from LinkedIn profiles",
+    freePlan: "Free account comes with trial credits",
     optional: true,
     capabilities: ["people", "email"],
     creditUnit: "credits",

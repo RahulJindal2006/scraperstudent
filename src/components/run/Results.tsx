@@ -7,9 +7,10 @@ import { EMAIL_FLAG_LABELS, type EmailFlag } from "@/lib/normalize";
 import type { CompanyView, ContactView, RunSummary } from "@/lib/runs";
 import { Button, cx, Dialog, ErrorNote, Mark, Notice } from "../ui";
 import { LogList, type LogRow } from "./Progress";
+import { SOURCE_LABELS } from "@/lib/providers/names";
 
 const STATUSES = ["Not contacted", "Emailed", "Follow-up sent", "Replied", "Interview", "Not interested", "Bounced"];
-const SOURCE_NAMES: Record<string, string> = { apollo: "Apollo.io", hunter: "Hunter.io", signalhire: "SignalHire", pdl: "People Data Labs", outscraper: "Outscraper", zoominfo: "ZoomInfo" };
+const SOURCE_NAMES = SOURCE_LABELS;
 const FIT_RANK: Record<string, number> = { High: 0, Medium: 1, Low: 2 };
 
 type Tab = "emails" | "noemail" | "skipped" | "companies" | "log";

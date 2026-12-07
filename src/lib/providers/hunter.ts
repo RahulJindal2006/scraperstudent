@@ -9,9 +9,13 @@
  *
  * Hunter answers 403 when its rate limit is hit and 429 when the plan's quota is used up.
  * The free plan caps Domain Search at 10 results, so this adapter never asks for more.
+ *
+ * After "Sign in with Hunter" the same calls go through Hunter's official MCP server
+ * (https://mcp.hunter.io/mcp). Its tool and argument names are read from the server.
  */
 import { normalizeDomain } from "../normalize";
 import { headerNumber, rateLimited, request, type HttpResult } from "./http";
+import { acceptsArg, callTool, findTool, mcpMessage } from "./mcp";
 import {
   ProviderError,
   type CompanyQuery,
@@ -36,12 +40,50 @@ function headers(ctx: ProviderCtx) {
 
 function hunterMessage(r: HttpResult): string {
   const first = r.data?.errors?.[0];
-  return String(first?.details ?? first?.id ?? r.text ?? "").slice(0, 200);
+  if (first) return String(first.details ?? first.id ?? "").slice(0, 200);
+  return mcpMessage(r).slice(0, 200);
 }
 
-function fail(r: HttpResult, what: string): never {
+/** Hunter's tools on its MCP server, under the names it has used. */
+const TOOLS = {
+  account: ["Get-Account-Details", "account_information", "get_account_information", "account"],
+  discover: ["Find-Companies", "discover", "find_companies"],
+  domainSearch: ["Domain-Search", "domain_search"],
+  emailFinder: ["Email-Finder", "email_finder"],
+  verifier: ["Email-Verifier", "email_verifier", "verify_email"],
+};
+
+/** The same request through the sign-in (MCP tool) or the key (REST endpoint). */
+async function send(
+  ctx: ProviderCtx,
+  path: string,
+  tool: string[],
+  params: Record<string, string | number | Array<string>>,
+  opts: { method?: "GET" | "POST"; timeoutMs?: number; retries?: number } = {},
+): Promise<HttpResult> {
+  if (ctx.mcp) return callTool(ctx, "hunter", NAME, tool, params);
+  return request("hunter", ctx.fetch, `${BASE}${path}`, {
+    method: opts.method ?? "GET",
+    headers: headers(ctx),
+    ...(opts.method === "POST" ? { body: params } : { query: params }),
+    timeoutMs: opts.timeoutMs,
+    retries: opts.retries,
+  });
+}
+
+/** Hunter wraps answers in { data, meta }. An MCP tool may return either that or just the data. */
+function body(ctx: ProviderCtx, r: HttpResult): Record<string, any> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  return r.data?.data ?? (ctx.mcp ? r.data : null) ?? {};
+}
+
+function fail(ctx: ProviderCtx, r: HttpResult, what: string): never {
   const msg = hunterMessage(r);
-  if (r.status === 401) throw new ProviderError("hunter", "auth", "Hunter rejected the API key. Check it in Settings.", { status: 401 });
+  if (r.status === 401) {
+    throw new ProviderError("hunter", "auth", ctx.mcp ? "Hunter did not accept the saved sign-in. Sign in to Hunter again." : "Hunter rejected the API key. Check it in Settings.", { status: 401 });
+  }
+  // Over the REST API Hunter uses 403 for its rate limit; an MCP error that reads like a plan limit is a plan limit.
+  if (r.status === 403 && ctx.mcp) throw new ProviderError("hunter", "plan", `Hunter does not allow ${what} on this plan. ${msg}`.trim(), { status: 403 });
+  if (r.status === 402) throw new ProviderError("hunter", "credits", "Hunter says this plan's monthly credits are used up.", { status: 402 });
   if (r.status === 403) throw rateLimited("hunter", NAME, r);
   if (r.status === 429) {
     throw new ProviderError("hunter", "credits", "Hunter says this plan's monthly quota is used up.", { status: 429 });
@@ -92,6 +134,9 @@ export const hunter: ProviderAdapter = {
     connectUrl: "https://hunter.io/api-keys",
     docsUrl: "https://hunter.io/api-documentation",
     role: "Cheap email finder and the default email verifier. Also finds companies (free) and people by domain.",
+    finds: "Work emails, checks they are real, and finds companies",
+    freePlan: "Free plan includes monthly credits",
+    mcp: { url: "https://mcp.hunter.io/mcp", signIn: true },
     optional: false,
     capabilities: ["companies", "people", "email", "verify"],
     creditUnit: "credits",
@@ -100,10 +145,22 @@ export const hunter: ProviderAdapter = {
   },
 
   async testConnection(ctx): Promise<ConnectionInfo> {
-    const r = await request("hunter", ctx.fetch, `${BASE}/account`, { headers: headers(ctx), retries: 1 });
-    if (r.status === 401) return { ok: false, message: "Hunter rejected this API key." };
+    if (ctx.mcp) {
+      // A sign-in must at least offer the email finder; the account tool is optional.
+      await findTool(ctx, "hunter", NAME, TOOLS.emailFinder);
+      const hasAccount = await findTool(ctx, "hunter", NAME, TOOLS.account).then(() => true, () => false);
+      if (!hasAccount) {
+        return {
+          ok: true,
+          message: "Connected. Hunter did not report a credit balance.",
+          capabilities: { companies: { ok: true }, people: { ok: true }, email: { ok: true }, verify: { ok: true } },
+        };
+      }
+    }
+    const r = await send(ctx, "/account", TOOLS.account, {}, { retries: 1 });
+    if (r.status === 401) return { ok: false, message: ctx.mcp ? "Hunter did not accept the sign-in. Sign in again." : "Hunter rejected this API key." };
     if (r.status !== 200) return { ok: false, message: `Hunter answered ${r.status}. ${hunterMessage(r)}`.trim() };
-    const d = r.data?.data ?? {};
+    const d = body(ctx, r);
     const credits = readCredits(d);
     const free = /free/i.test(String(d.plan_name ?? ""));
     return {
@@ -118,20 +175,17 @@ export const hunter: ProviderAdapter = {
   },
 
   async getCredits(ctx): Promise<CreditInfo | null> {
-    const r = await request("hunter", ctx.fetch, `${BASE}/account`, { headers: headers(ctx), retries: 1 });
+    const r = await send(ctx, "/account", TOOLS.account, {}, { retries: 1 });
     if (r.status !== 200) return null;
-    return readCredits(r.data?.data ?? {});
+    return readCredits(body(ctx, r));
   },
 
   async searchCompanies(ctx, q: CompanyQuery) {
     const limit = Math.min(100, Math.max(1, q.limit));
-    const r = await request("hunter", ctx.fetch, `${BASE}/discover`, {
-      method: "POST",
-      headers: headers(ctx),
-      body: { query: discoverQuery(q) },
-    });
-    if (r.status !== 200) fail(r, "company search");
-    const rows: Array<Record<string, unknown>> = r.data?.data ?? [];
+    const r = await send(ctx, "/discover", TOOLS.discover, { query: discoverQuery(q) }, { method: "POST" });
+    if (r.status !== 200) fail(ctx, r, "company search");
+    const found = r.data?.data ?? (ctx.mcp ? r.data : null);
+    const rows: Array<Record<string, unknown>> = Array.isArray(found) ? found : Array.isArray(found?.companies) ? found.companies : [];
     const companies = rows
       .map((c) => ({
         name: String(c.organization ?? c.domain ?? "").trim(),
@@ -150,12 +204,9 @@ export const hunter: ProviderAdapter = {
 
   async searchPeople(ctx, q: PeopleQuery) {
     const limit = Math.min(10, Math.max(1, q.limit));
-    const r = await request("hunter", ctx.fetch, `${BASE}/domain-search`, {
-      headers: headers(ctx),
-      query: { domain: q.company.domain, type: "personal", department: "hr", limit },
-    });
-    if (r.status !== 200) fail(r, "domain search");
-    const d = r.data?.data ?? {};
+    const r = await send(ctx, "/domain-search", TOOLS.domainSearch, { domain: q.company.domain, type: "personal", department: "hr", limit });
+    if (r.status !== 200) fail(ctx, r, "domain search");
+    const d = body(ctx, r);
     const acceptAll = Boolean(d.accept_all);
     const emails: Array<Record<string, any>> = d.emails ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
     const people: PersonHit[] = emails
@@ -181,15 +232,19 @@ export const hunter: ProviderAdapter = {
   },
 
   async findEmail(ctx, p: EmailLookup): Promise<EmailResult> {
-    const r = await request("hunter", ctx.fetch, `${BASE}/email-finder`, {
-      headers: headers(ctx),
-      query: { domain: p.companyDomain, first_name: p.firstName ?? "", last_name: p.lastName ?? "" },
-      timeoutMs: 30_000,
-    });
+    let params: Record<string, string> = { domain: p.companyDomain, first_name: p.firstName ?? "", last_name: p.lastName ?? "" };
+    if (ctx.mcp) {
+      // Some versions of Hunter's tool take one full name instead of first and last.
+      const tool = await findTool(ctx, "hunter", NAME, TOOLS.emailFinder);
+      if (!acceptsArg(tool, "first_name") && acceptsArg(tool, "full_name")) {
+        params = { domain: p.companyDomain, full_name: `${p.firstName ?? ""} ${p.lastName ?? ""}`.trim() };
+      }
+    }
+    const r = await send(ctx, "/email-finder", TOOLS.emailFinder, params, { timeoutMs: 30_000 });
     if (r.status === 404) return { email: null, creditsUsed: 0, reason: "No address found for this name." };
     if (r.status === 451) return { email: null, creditsUsed: 0, reason: "The owner asked for this address not to be shared." };
-    if (r.status !== 200) fail(r, "email finder");
-    const d = r.data?.data ?? {};
+    if (r.status !== 200) fail(ctx, r, "email finder");
+    const d = body(ctx, r);
     if (!d.email) return { email: null, creditsUsed: 0, reason: "No address found for this name." };
     const sources: unknown[] = Array.isArray(d.sources) ? d.sources : [];
     const inferred = d.provenance ? d.provenance === "inferred" : sources.length === 0;
@@ -205,19 +260,15 @@ export const hunter: ProviderAdapter = {
   async verifyEmail(ctx, email: string): Promise<VerifyResult> {
     // 202 means "still checking": Hunter asks callers to poll the same URL (counted once).
     for (let attempt = 0; attempt < 3; attempt++) {
-      const r = await request("hunter", ctx.fetch, `${BASE}/email-verifier`, {
-        headers: headers(ctx),
-        query: { email },
-        timeoutMs: 30_000,
-      });
+      const r = await send(ctx, "/email-verifier", TOOLS.verifier, { email }, { timeoutMs: 30_000 });
       if (r.status === 202) {
         await new Promise((res) => setTimeout(res, 1500));
         continue;
       }
       if (r.status === 222) return { status: "unknown", creditsUsed: 0 };
       if (r.status === 451) return { status: "unknown", creditsUsed: 0 };
-      if (r.status !== 200) fail(r, "email verifier");
-      const d = r.data?.data ?? {};
+      if (r.status !== 200) fail(ctx, r, "email verifier");
+      const d = body(ctx, r);
       const raw = String(d.status ?? "unknown").toLowerCase();
       const status: VerifyStatus = (["valid", "invalid", "accept_all", "webmail", "disposable", "unknown"] as const).includes(raw as never)
         ? (raw as VerifyStatus)

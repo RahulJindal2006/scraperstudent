@@ -34,6 +34,8 @@ export const outscraper: ProviderAdapter = {
     connectUrl: "https://app.outscraper.com/profile",
     docsUrl: "https://app.outscraper.com/api-docs",
     role: "Optional. Finds shared recruiting inboxes on company websites. Always labelled as generic.",
+    finds: "Shared recruiting inboxes (careers@, jobs@) on company websites",
+    freePlan: "Free tier each month",
     optional: true,
     capabilities: ["inbox"],
     creditUnit: "domains",

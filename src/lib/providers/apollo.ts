@@ -9,9 +9,14 @@
  *
  * Apollo restricts search and enrichment to paid plans or free accounts registered with
  * a work email. A 403 is turned into a plain-English reason and the run carries on.
+ *
+ * After "Sign in with Apollo" the same endpoints are reached through Apollo's official MCP
+ * server (https://mcp.apollo.io/mcp), whose tools take the same parameters and return the
+ * same JSON. Apollo applies the same plan rules there.
  */
 import { normalizeCountry, normalizeDomain } from "../normalize";
 import { headerNumber, rateLimited, request, type HttpResult } from "./http";
+import { callTool, mcpMessage } from "./mcp";
 import {
   ProviderError,
   type CompanyQuery,
@@ -37,14 +42,35 @@ function headers(ctx: ProviderCtx) {
 
 function apolloMessage(r: HttpResult): string {
   const d = r.data ?? {};
-  return String(d?.error_details?.message ?? d?.error ?? d?.message ?? r.text ?? "").slice(0, 200);
+  if (typeof d?.error_details?.message === "string") return d.error_details.message.slice(0, 200);
+  return mcpMessage(r).slice(0, 200);
+}
+
+/** Why Apollo refused, in the words that fit how the account is connected. */
+function planReason(ctx: ProviderCtx, r?: HttpResult): string {
+  if (!ctx.mcp) return PLAN_REASON;
+  const said = r ? apolloMessage(r) : "";
+  return `Apollo does not allow this on your Apollo plan${said ? ` (Apollo says: "${said}")` : ""}. Apollo reserves search through apps for paid plans.`;
+}
+
+/** The same request through the sign-in (MCP tool) or the key (REST endpoint). */
+async function send(ctx: ProviderCtx, path: string, tool: string, params: Record<string, unknown>): Promise<HttpResult> {
+  if (ctx.mcp) return callTool(ctx, "apollo", NAME, [tool], params);
+  const query: Record<string, string | number | boolean | Array<string | number>> = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null) continue;
+    query[Array.isArray(v) ? `${k}[]` : k] = v as never;
+  }
+  return request("apollo", ctx.fetch, `${BASE}${path}`, { method: "POST", headers: headers(ctx), query });
 }
 
 /** Map an Apollo failure to an error the pipeline understands. */
-function fail(r: HttpResult, what: string): never {
+function fail(ctx: ProviderCtx, r: HttpResult, what: string): never {
   const msg = apolloMessage(r);
-  if (r.status === 401) throw new ProviderError("apollo", "auth", "Apollo rejected the API key. Check it in Settings.", { status: 401 });
-  if (r.status === 403) throw new ProviderError("apollo", "plan", `${what}: ${PLAN_REASON}`, { status: 403 });
+  if (r.status === 401) {
+    throw new ProviderError("apollo", "auth", ctx.mcp ? "Apollo did not accept the saved sign-in. Sign in to Apollo again." : "Apollo rejected the API key. Check it in Settings.", { status: 401 });
+  }
+  if (r.status === 403) throw new ProviderError("apollo", "plan", `${what}: ${planReason(ctx, r)}`, { status: 403 });
   if (r.status === 402) throw new ProviderError("apollo", "credits", "Apollo says this account is out of credits.", { status: 402 });
   if (r.status === 429) throw rateLimited("apollo", NAME, r);
   if (r.status === 422 || r.status === 400) {
@@ -95,6 +121,9 @@ export const apollo: ProviderAdapter = {
     connectUrl: "https://developer.apollo.io/#/keys",
     docsUrl: "https://docs.apollo.io/reference/people-api-search",
     role: "Company search, people search (free of credits) and email reveal (1 credit each).",
+    finds: "Recruiters and their work emails",
+    freePlan: "Free credits, but search through apps needs a paid plan",
+    mcp: { url: "https://mcp.apollo.io/mcp", signIn: true },
     optional: false,
     capabilities: ["companies", "people", "email"],
     creditUnit: "credits",
@@ -103,54 +132,49 @@ export const apollo: ProviderAdapter = {
   },
 
   async testConnection(ctx): Promise<ConnectionInfo> {
-    // 1. Is the key valid at all? (health check, free)
-    const health = await request("apollo", ctx.fetch, `${BASE}/v1/auth/health`, { headers: headers(ctx), retries: 1 });
-    if (health.status === 401 || health.data?.is_logged_in === false) {
-      return { ok: false, message: "Apollo rejected this API key." };
+    const who = ctx.mcp ? "Sign-in" : "Key";
+    // 1. Is the key valid at all? (health check, free). A sign-in is checked by the calls below.
+    if (!ctx.mcp) {
+      const health = await request("apollo", ctx.fetch, `${BASE}/v1/auth/health`, { headers: headers(ctx), retries: 1 });
+      if (health.status === 401 || health.data?.is_logged_in === false) {
+        return { ok: false, message: "Apollo rejected this API key." };
+      }
     }
 
     // 2. Can it search people? (free of credits)
-    const probe = await request("apollo", ctx.fetch, `${BASE}/api/v1/mixed_people/api_search`, {
-      method: "POST",
-      headers: headers(ctx),
-      query: { "person_titles[]": ["recruiter"], per_page: 1, page: 1 },
-      retries: 1,
-    });
-    if (probe.status === 401) return { ok: false, message: "Apollo rejected this API key." };
+    const probe = await send(ctx, "/api/v1/mixed_people/api_search", "apollo_mixed_people_api_search", { person_titles: ["recruiter"], per_page: 1, page: 1 });
+    if (probe.status === 401) return { ok: false, message: ctx.mcp ? "Apollo did not accept the sign-in. Sign in again." : "Apollo rejected this API key." };
     const searchOk = probe.status === 200;
     const blocked = probe.status === 403;
+    const reason = planReason(ctx, probe);
 
-    // 3. Credit balance (master keys only)
+    // 3. Credit balance (master keys only; always available after a sign-in)
     const credits = await apollo.getCredits(ctx).catch(() => null);
 
     const capabilities: ConnectionInfo["capabilities"] = {
-      people: searchOk ? { ok: true } : { ok: false, reason: blocked ? PLAN_REASON : `Apollo answered ${probe.status} to a test search.` },
+      people: searchOk ? { ok: true } : { ok: false, reason: blocked ? reason : `Apollo answered ${probe.status} to a test search.` },
       // Enrichment and company search cost credits to try, so they are not probed. Apollo
       // applies the same plan rule to them as to search.
-      email: searchOk ? { ok: true } : { ok: false, reason: blocked ? PLAN_REASON : "Not tested." },
-      companies: searchOk ? { ok: true } : { ok: false, reason: blocked ? PLAN_REASON : "Not tested." },
+      email: searchOk ? { ok: true } : { ok: false, reason: blocked ? reason : "Not tested." },
+      companies: searchOk ? { ok: true } : { ok: false, reason: blocked ? reason : "Not tested." },
     };
     if (probe.status === 429) {
-      return { ok: true, message: "Key accepted, but Apollo is rate-limiting requests right now. Try the test again in a minute.", credits, capabilities };
+      return { ok: true, message: `${who} accepted, but Apollo is rate-limiting requests right now. Try the test again in a minute.`, credits, capabilities };
     }
     return {
       ok: true,
       message: searchOk
         ? "Connected. People search and email reveal are available."
         : blocked
-          ? `Key accepted, but people search is blocked. ${PLAN_REASON} Runs will skip Apollo and use your other sources.`
-          : `Key accepted, but the test search returned ${probe.status}.`,
+          ? `${ctx.mcp ? "Signed in, but Apollo blocks people search for this account." : "Key accepted, but people search is blocked."} ${reason} Runs will skip Apollo and use your other sources.`
+          : `${who} accepted, but the test search returned ${probe.status}.`,
       credits,
       capabilities,
     };
   },
 
   async getCredits(ctx): Promise<CreditInfo | null> {
-    const r = await request("apollo", ctx.fetch, `${BASE}/api/v1/usage_stats/credit_usage_stats`, {
-      method: "POST",
-      headers: headers(ctx),
-      retries: 1,
-    });
+    const r = await send(ctx, "/api/v1/usage_stats/credit_usage_stats", "apollo_usage_stats_credit_usage_stats", {});
     if (r.status === 403) {
       return { remaining: null, unit: "credits", note: "Apollo only shows credit balances to master API keys." };
     }
@@ -169,18 +193,14 @@ export const apollo: ProviderAdapter = {
     const min = q.headcountMin ?? preset?.min ?? null;
     const max = q.headcountMax ?? preset?.max ?? null;
     const tags = [...new Set([...q.industries.map((s) => s.toLowerCase()), ...(q.industries.length ? [] : (preset?.tags ?? []))])];
-    const r = await request("apollo", ctx.fetch, `${BASE}/api/v1/mixed_companies/search`, {
-      method: "POST",
-      headers: headers(ctx),
-      query: {
-        "organization_num_employees_ranges[]": min !== null || max !== null ? [`${min ?? 1},${max ?? 1_000_000}`] : [],
-        "organization_locations[]": q.hqCountries,
-        "q_organization_keyword_tags[]": tags,
-        page: q.page,
-        per_page: Math.min(100, Math.max(1, q.limit)),
-      },
+    const r = await send(ctx, "/api/v1/mixed_companies/search", "apollo_mixed_companies_search", {
+      organization_num_employees_ranges: min !== null || max !== null ? [`${min ?? 1},${max ?? 1_000_000}`] : [],
+      organization_locations: q.hqCountries,
+      q_organization_keyword_tags: tags,
+      page: q.page,
+      per_page: Math.min(100, Math.max(1, q.limit)),
     });
-    if (r.status !== 200) fail(r, "company search");
+    if (r.status !== 200) fail(ctx, r, "company search");
     const orgs: ApolloPerson[] = [...(r.data?.organizations ?? []), ...(r.data?.accounts ?? [])];
     const companies = orgs
       .map((o) => ({
@@ -199,19 +219,15 @@ export const apollo: ProviderAdapter = {
   async searchPeople(ctx, q: PeopleQuery) {
     // Apollo treats several locations as "any of these", so only the most specific level is sent.
     const locations = q.cities.length ? q.cities : q.states.length ? q.states : q.countries;
-    const r = await request("apollo", ctx.fetch, `${BASE}/api/v1/mixed_people/api_search`, {
-      method: "POST",
-      headers: headers(ctx),
-      query: {
-        "q_organization_domains_list[]": [q.company.domain],
-        "person_titles[]": q.titles,
-        include_similar_titles: true,
-        "person_locations[]": locations,
-        page: 1,
-        per_page: Math.min(100, Math.max(1, q.limit)),
-      },
+    const r = await send(ctx, "/api/v1/mixed_people/api_search", "apollo_mixed_people_api_search", {
+      q_organization_domains_list: [q.company.domain],
+      person_titles: q.titles,
+      include_similar_titles: true,
+      person_locations: locations,
+      page: 1,
+      per_page: Math.min(100, Math.max(1, q.limit)),
     });
-    if (r.status !== 200) fail(r, "people search");
+    if (r.status !== 200) fail(ctx, r, "people search");
     const people = ((r.data?.people ?? []) as ApolloPerson[]).map((p) => ({ ...mapPerson(p), companyName: p.organization?.name ?? q.company.name }));
     return { people, creditsUsed: 0, total: typeof r.data?.total_entries === "number" ? r.data.total_entries : null };
   },
@@ -230,14 +246,16 @@ export const apollo: ProviderAdapter = {
       query.domain = p.companyDomain;
       if (p.companyName) query.organization_name = p.companyName;
     }
-    const r = await request("apollo", ctx.fetch, `${BASE}/api/v1/people/match`, { method: "POST", headers: headers(ctx), query });
+    const r = await send(ctx, "/api/v1/people/match", "apollo_people_match", query);
     if (r.status === 404) return { email: null, creditsUsed: 0, reason: "No record for this person." };
-    if (r.status !== 200) fail(r, "email reveal");
+    if (r.status !== 200) fail(ctx, r, "email reveal");
     const person: ApolloPerson | null = r.data?.person ?? null;
     if (!person) return { email: null, creditsUsed: 0, reason: "No record for this person." };
 
     // Apollo bills a credit when it returns a person. Trust its own number when it sends one.
-    const creditsUsed = headerNumber(r.headers, "x-credits-consumed") ?? (typeof r.data?.credits_consumed === "number" ? r.data.credits_consumed : 1);
+    const spent = r.data?.mcp_credits?.spent?.credits;
+    const creditsUsed =
+      headerNumber(r.headers, "x-credits-consumed") ?? (typeof r.data?.credits_consumed === "number" ? r.data.credits_consumed : typeof spent === "number" ? spent : 1);
     const hit = mapPerson(person);
     const email: string | null = typeof person.email === "string" && person.email.includes("@") ? person.email : null;
     const status = String(person.email_status ?? "").toLowerCase() || null;

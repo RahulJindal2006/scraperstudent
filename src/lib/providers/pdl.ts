@@ -77,6 +77,8 @@ export const pdl: ProviderAdapter = {
     connectUrl: "https://dashboard.peopledatalabs.com/",
     docsUrl: "https://docs.peopledatalabs.com/docs/reference-person-search-api",
     role: "Optional people search and email lookup. Charges one credit for every record it returns.",
+    finds: "People and their work emails",
+    freePlan: "Free plan includes monthly credits",
     optional: true,
     capabilities: ["people", "email"],
     creditUnit: "credits",

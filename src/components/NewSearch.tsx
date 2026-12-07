@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getJson, postJson } from "@/lib/client";
 import { EXAMPLE_REQUESTS } from "@/lib/plan/schema";
 import type { ProviderState } from "@/lib/providers/keys";
@@ -48,9 +48,14 @@ export function NewSearch() {
   // Where this visit starts, decided each time the source list is loaded...
   const [entry, setEntry] = useState<View | null>(null);
   // ...and what the user has chosen since, which wins. Connecting a source does not move
-  // the screen on its own: the user presses "Start searching" when they have connected all they want.
+  // the screen on its own: the user presses "Next" when they have connected all they want.
   const [choice, setChoice] = useState<View | null>(null);
   const [runs, setRuns] = useState<RunListItem[] | null>(null);
+
+  const reloadProviders = useCallback(async () => {
+    const d = await getJson<{ providers: ProviderState[] }>("/api/providers");
+    setProviders(d.providers);
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -98,7 +103,8 @@ export function NewSearch() {
         providers={providers}
         demo={me?.demoMode ?? false}
         onChanged={(p) => setProviders((list) => (list ?? []).map((x) => (x.id === p.id ? p : x)))}
-        onStart={() => setChoice("search")}
+        onRefresh={reloadProviders}
+        onNext={() => setChoice("search")}
         onSkip={() => {
           rememberLookingAround();
           setChoice("search");
@@ -108,10 +114,19 @@ export function NewSearch() {
   }
 
   const notReady = providers !== null && !readyToSearch(providers);
+  const using = (providers ?? []).filter((p) => p.connected && p.status !== "error" && p.id !== "anthropic").map((p) => p.label);
 
   return (
     <div className="space-y-9">
       <div>
+        {using.length ? (
+          <p className="mb-3 text-[0.95rem] text-ink-soft">
+            Searching with {using.join(", ")}.{" "}
+            <button type="button" onClick={() => setChoice("connect")} className="font-semibold text-link hover:underline">
+              Change sites
+            </button>
+          </p>
+        ) : null}
         <h1 className="text-[2.1rem] leading-tight">Who do you want to reach?</h1>
         <p className="mt-2 max-w-[44rem] text-[1.05rem] text-ink-soft">
           Describe the recruiters you are looking for in plain English. You will see the search plan and what it will cost before anything runs.
